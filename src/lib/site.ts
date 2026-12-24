@@ -9,6 +9,13 @@ export const site = {
     "Antananarivo et région Analamanga (couverture précise à confirmer selon votre site et votre besoin)",
   url: process.env.NEXT_PUBLIC_SITE_URL ?? "https://infomedia-site.vercel.app",
   facebook: process.env.NEXT_PUBLIC_FACEBOOK_URL ?? "",
+  legal: {
+    nif: "002946",
+    stat: "85492/13/2017/0/00627",
+    rcs: "2020/A/0046",
+    // Remplacer par le nom du responsable de la publication si vous souhaitez le préciser.
+    publicationManager: "Le représentant légal d’INFO-MEDIA iTech",
+  },
 };
 
 export const wa = (text = "Bonjour, je souhaite un devis informatique.") =>

@@ -75,7 +75,29 @@ console.log('\nRoutes');
       ? errors.filter((text) => !text.includes('status of 404'))
       : errors;
     ok(`${route} sans erreur console`, unexpected.length === 0, unexpected.join(' | '));
-    if (route === '/mentions-legales') ok('mentions légales en noindex', info.robots.includes('noindex'));
+    if (
+      route === '/mentions-legales'
+    ) {
+      ok('mentions légales en noindex', info.robots.includes('noindex'));
+      const legalText = await page.locator('main').innerText();
+      ok(
+        'mentions légales : NIF, STAT et RCS',
+        legalText.includes('002946') && legalText.includes('85492/13/2017/0/00627') && legalText.includes('2020/A/0046'),
+      );
+      ok('mentions légales : plus de [À compléter]', !legalText.includes('[À compléter]'));
+      const copyIds = page.getByRole('button', { name: /Copier les identifiants/ }).first();
+      await copyIds.scrollIntoViewIfNeeded();
+      await copyIds.click();
+      await page.getByRole('status').filter({ hasText: 'Identifiants copiés' }).waitFor({ state: 'visible' });
+      const copiedIds = await page.evaluate(() => navigator.clipboard.readText().catch(() => ''));
+      ok(
+        'mentions légales : copie des identifiants',
+        copiedIds.includes('NIF : 002946') &&
+          copiedIds.includes('STAT : 85492/13/2017/0/00627') &&
+          copiedIds.includes('RCS : 2020/A/0046'),
+        copiedIds,
+      );
+    }
     if (route === '/page-introuvable') ok('404 : message affiché', (await page.locator('h1').first().textContent())?.includes('n’existe pas'));
   }
   await context.close();
@@ -104,6 +126,19 @@ console.log('\nAccueil, SEO et données structurées');
   ok('JSON-LD valide', jsonLd !== null);
   ok('JSON-LD LocalBusiness', types.includes('LocalBusiness'));
   ok('JSON-LD FAQPage', types.includes('FAQPage'));
+  const business = (jsonLd?.['@graph'] ?? []).find((item) => item['@type'] === 'LocalBusiness');
+  ok('JSON-LD : NIF', business?.taxID === '002946', String(business?.taxID));
+  const ids = (business?.identifier ?? []).map((item) => `${item.name}:${item.value}`);
+  ok(
+    'JSON-LD : STAT et RCS',
+    ids.includes('STAT:85492/13/2017/0/00627') && ids.includes('RCS:2020/A/0046'),
+    ids.join(', '),
+  );
+  const footerText = await page.locator('footer').innerText();
+  ok(
+    'pied de page : identifiants légaux',
+    footerText.includes('NIF 002946') && footerText.includes('STAT 85492/13/2017/0/00627') && footerText.includes('RCS 2020/A/0046'),
+  );
 
   for (const path of ['/og-image.png', '/sitemap.xml', '/robots.txt']) {
     const response = await fetch(base + path);

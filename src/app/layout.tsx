@@ -62,6 +62,12 @@ const jsonLd = {
       logo: `${site.url}/icon.svg`,
       telephone: "+261349285918",
       email: site.email,
+      taxID: site.legal.nif,
+      identifier: [
+        { "@type": "PropertyValue", name: "NIF", value: site.legal.nif },
+        { "@type": "PropertyValue", name: "STAT", value: site.legal.stat },
+        { "@type": "PropertyValue", name: "RCS", value: site.legal.rcs },
+      ],
       priceRange: "Sur devis",
       description:
         "Prestataire informatique à Antananarivo : installation, dépannage, maintenance et assistance pour TPE, PME et commerces.",

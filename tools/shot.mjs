@@ -76,6 +76,7 @@ if (mode === 'all' || mode === 'pages') {
 if (mode === 'all' || mode === 'mobile') {
   await run('home-mobile', '/', 390, 844, { dpr: 2, sections: { hero: 'main > section:first-of-type', diagnostic: '#diagnostic' } });
   await run('contact-mobile', '/contact', 390, 844, { dpr: 2 });
+  await run('mentions-mobile', '/mentions-legales', 390, 844, { dpr: 2 });
   await run('home-mobile-fold', '/', 390, 844, { dpr: 2, viewportOnly: true });
 }
 

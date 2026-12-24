@@ -129,17 +129,22 @@ export default function Footer() {
           </div>
         </div>
 
-        <div className="mt-12 flex flex-col gap-3 border-t border-white/10 pt-5 text-xs text-slate-500 sm:flex-row sm:items-center sm:justify-between">
-          <p>© {new Date().getFullYear()} INFO-MEDIA iTech. Tous droits réservés.</p>
-          <div className="flex flex-wrap items-center gap-4">
-            <Link href="/mentions-legales" className="hover:text-slate-300">
-              Mentions légales et confidentialité
-            </Link>
-            <a href="#top" className="inline-flex items-center gap-1 hover:text-slate-300">
-              Retour en haut
-              <Icon name="arrow-down" className="h-3.5 w-3.5 rotate-180" />
-            </a>
+        <div className="mt-12 border-t border-white/10 pt-5 text-xs text-slate-500">
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+            <p>© {new Date().getFullYear()} INFO-MEDIA iTech. Tous droits réservés.</p>
+            <div className="flex flex-wrap items-center gap-4">
+              <Link href="/mentions-legales" className="hover:text-slate-300">
+                Mentions légales et confidentialité
+              </Link>
+              <a href="#top" className="inline-flex items-center gap-1 hover:text-slate-300">
+                Retour en haut
+                <Icon name="arrow-down" className="h-3.5 w-3.5 rotate-180" />
+              </a>
+            </div>
           </div>
+          <p className="mt-3">
+            NIF {site.legal.nif} · STAT {site.legal.stat} · RCS {site.legal.rcs}
+          </p>
         </div>
       </div>
     </footer>
