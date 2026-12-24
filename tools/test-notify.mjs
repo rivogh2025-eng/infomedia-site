@@ -67,7 +67,7 @@ const mock = http.createServer((req, res) => {
       }
       state.calls.push({ channel: "sheet", ...call });
       res.writeHead(state.sheetStatus, { "Content-Type": "application/json" });
-      res.end(JSON.stringify({ ok: state.sheetOk }));
+      res.end(JSON.stringify(state.sheetOk ? { ok: true } : { ok: false, error: "Non autorisé." }));
       return;
     }
     if (url.pathname === "/meta/v21.0/123456789/messages") {
@@ -316,7 +316,15 @@ try {
     ok("réponse 502", res.status === 502 && res.json.ok === false, JSON.stringify(res));
     ok("les 3 canaux ont été tentés", callsOf("sheet").length === 1 && callsOf("meta").length === 1 && callsOf("callmebot").length === 1);
     await new Promise((resolve) => setTimeout(resolve, 150));
-    ok("échec journalisé sans données personnelles", app.logs().includes("aucun canal n'a pu remettre la demande") && !app.logs().includes("Client Confidentiel"));
+    const failureLog = app.logs();
+    ok("échec journalisé sans données personnelles", failureLog.includes("aucun canal n'a pu remettre la demande") && !failureLog.includes("Client Confidentiel"));
+    ok(
+      "journal : code d'échec par canal",
+      failureLog.includes("email:non configuré") &&
+        failureLog.includes("sheet:échec(Non autorisé.)") &&
+        failureLog.includes("whatsapp:échec(meta:http_500;callmebot:http_500)"),
+      failureLog,
+    );
   }
 
   for (const app of apps.splice(0)) stopApp(app.child);

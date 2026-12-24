@@ -19,10 +19,15 @@ const limited = (ip: string) => {
   return recent.length > 5;
 };
 
+function resendReason(error: { name?: string; statusCode?: number }): string {
+  const name = typeof error.name === "string" && /^[a-z0-9_]{1,40}$/i.test(error.name) ? error.name : "erreur_api";
+  return typeof error.statusCode === "number" ? `${name}_${error.statusCode}` : name;
+}
+
 async function sendEmail(lead: Lead, key: string | undefined, to: string | undefined): Promise<Delivery> {
   const apiKey = key?.trim();
   const recipient = to?.trim();
-  if (!apiKey || !recipient) return { channel: "email", configured: false, ok: false };
+  if (!apiKey || !recipient) return { channel: "email", configured: false, ok: false, reason: "non_configure" };
   try {
     const { error } = await new Resend(apiKey).emails.send({
       from: process.env.CONTACT_FROM_EMAIL?.trim() || "INFO-MEDIA iTech <onboarding@resend.dev>",
@@ -31,10 +36,23 @@ async function sendEmail(lead: Lead, key: string | undefined, to: string | undef
       subject: `Demande de devis ${lead.ref} — ${lead.company} (${lead.need})`,
       text: formatLeadText(lead),
     });
-    return { channel: "email", configured: true, ok: !error };
+    if (error) return { channel: "email", configured: true, ok: false, reason: resendReason(error) };
+    return { channel: "email", configured: true, ok: true };
   } catch {
-    return { channel: "email", configured: true, ok: false };
+    return { channel: "email", configured: true, ok: false, reason: "exception_resend" };
   }
+}
+
+function deliverySummary(deliveries: Delivery[]): string {
+  return deliveries
+    .map((d) =>
+      !d.configured
+        ? `${d.channel}:non configuré`
+        : d.ok
+          ? `${d.channel}:ok`
+          : `${d.channel}:échec(${d.reason ?? "inconnu"})`,
+    )
+    .join(", ");
 }
 
 export async function POST(req: Request) {
@@ -60,13 +78,16 @@ export async function POST(req: Request) {
 
   if (deliveries.some((d) => d.ok)) {
     // Journal sans données personnelles : seuls les canaux configurés en échec sont consignés.
-    const failed = deliveries.filter((d) => d.configured && !d.ok).map((d) => d.channel);
-    if (failed.length) console.warn(`[contact] canal(aux) en échec : ${failed.join(", ")}`);
+    const failed = deliveries.some((d) => d.configured && !d.ok);
+    if (failed) console.warn(`[contact] demande remise avec un canal en échec — ${deliverySummary(deliveries)}`);
     return NextResponse.json({ ok: true });
   }
-  if (!deliveries.some((d) => d.configured)) return NextResponse.json({ ok: false, error: "Envoi indisponible." }, { status: 503 });
+  if (!deliveries.some((d) => d.configured)) {
+    console.error(`[contact] aucun canal configuré — ${deliverySummary(deliveries)}`);
+    return NextResponse.json({ ok: false, error: "Envoi indisponible." }, { status: 503 });
+  }
 
-  // Journal sans données personnelles : seuls les canaux et leur statut sont consignés.
-  console.error("[contact] aucun canal n'a pu remettre la demande", deliveries.map((d) => `${d.channel}:${d.ok}`).join(", "));
+  // Journal sans données personnelles : canaux et codes d'échec uniquement.
+  console.error(`[contact] aucun canal n'a pu remettre la demande — ${deliverySummary(deliveries)}`);
   return NextResponse.json({ ok: false, error: "Envoi impossible." }, { status: 502 });
 }

@@ -19,6 +19,8 @@ export type Delivery = {
   channel: "email" | "sheet" | "whatsapp";
   configured: boolean;
   ok: boolean;
+  /** Code technique court, sans donnée personnelle, pour les journaux Vercel. */
+  reason?: string;
 };
 
 const TIMEOUT_MS = 7000;
@@ -60,6 +62,15 @@ function formatDate(iso: string): string {
 function clip(value: string, max: number): string {
   if (value.length <= max) return value;
   return value.slice(0, Math.max(0, max - 1)).trimEnd() + "…";
+}
+
+/** Code court et sans donnée personnelle pour comprendre un échec dans les journaux. */
+function networkReason(error: unknown): string {
+  if (error && typeof error === "object" && "name" in error) {
+    const name = String((error as { name?: unknown }).name ?? "");
+    if (name === "TimeoutError" || name === "AbortError") return "timeout";
+  }
+  return "reseau";
 }
 
 /** Numéro au format international sans « + » (un numéro local en 0… passe en 261…). */
@@ -111,7 +122,7 @@ export function formatLeadWhatsApp(lead: Lead, messageMax = 3000): string {
  */
 export async function notifyGoogleSheet(lead: Lead): Promise<Delivery> {
   const url = process.env.GOOGLE_SHEETS_WEBHOOK_URL?.trim();
-  if (!url) return { channel: "sheet", configured: false, ok: false };
+  if (!url) return { channel: "sheet", configured: false, ok: false, reason: "non_configure" };
   try {
     const res = await fetch(url, {
       method: "POST",
@@ -120,15 +131,20 @@ export async function notifyGoogleSheet(lead: Lead): Promise<Delivery> {
       redirect: "follow",
       signal: AbortSignal.timeout(TIMEOUT_MS),
     });
-    if (!res.ok) return { channel: "sheet", configured: true, ok: false };
-    const payload = (await res.json().catch(() => null)) as { ok?: boolean } | null;
-    return { channel: "sheet", configured: true, ok: payload?.ok === true };
-  } catch {
-    return { channel: "sheet", configured: true, ok: false };
+    if (!res.ok) return { channel: "sheet", configured: true, ok: false, reason: `http_${res.status}` };
+    const payload = (await res.json().catch(() => null)) as { ok?: boolean; code?: string; error?: string } | null;
+    if (payload?.ok === true) return { channel: "sheet", configured: true, ok: true };
+    const reason =
+      (typeof payload?.code === "string" && payload.code) ||
+      (typeof payload?.error === "string" && clip(payload.error, 90)) ||
+      "reponse_invalide";
+    return { channel: "sheet", configured: true, ok: false, reason };
+  } catch (error) {
+    return { channel: "sheet", configured: true, ok: false, reason: networkReason(error) };
   }
 }
 
-async function sendMetaMessage(lead: Lead, token: string, phoneId: string): Promise<boolean> {
+async function sendMetaMessage(lead: Lead, token: string, phoneId: string): Promise<{ ok: boolean; reason?: string }> {
   const base = (process.env.WHATSAPP_API_BASE?.trim() || "https://graph.facebook.com").replace(/\/+$/, "");
   const to = normalizePhone(process.env.WHATSAPP_TO?.trim() || site.whatsapp.number);
   const template = process.env.WHATSAPP_TEMPLATE_NAME?.trim();
@@ -175,10 +191,13 @@ async function sendMetaMessage(lead: Lead, token: string, phoneId: string): Prom
     body: JSON.stringify(payload),
     signal: AbortSignal.timeout(TIMEOUT_MS),
   });
-  return res.ok;
+  if (res.ok) return { ok: true };
+  const data = (await res.json().catch(() => null)) as { error?: { code?: number } } | null;
+  const metaCode = typeof data?.error?.code === "number" ? `_meta_${data.error.code}` : "";
+  return { ok: false, reason: `http_${res.status}${metaCode}` };
 }
 
-async function sendCallMeBot(lead: Lead, apikey: string): Promise<boolean> {
+async function sendCallMeBot(lead: Lead, apikey: string): Promise<{ ok: boolean; reason?: string }> {
   const base = process.env.CALLMEBOT_API_URL?.trim() || "https://api.callmebot.com/whatsapp.php";
   const phone = `+${normalizePhone(process.env.CALLMEBOT_PHONE?.trim() || site.whatsapp.number)}`;
   const url =
@@ -186,10 +205,11 @@ async function sendCallMeBot(lead: Lead, apikey: string): Promise<boolean> {
     `&text=${encodeURIComponent(formatLeadWhatsApp(lead, 700))}` +
     `&apikey=${encodeURIComponent(apikey)}`;
   const res = await fetch(url, { signal: AbortSignal.timeout(TIMEOUT_MS) });
-  if (!res.ok) return false;
+  if (!res.ok) return { ok: false, reason: `http_${res.status}` };
   // CallMeBot répond parfois 200 avec un texte commençant par « ERROR ».
   const text = await res.text().catch(() => "");
-  return !/^\s*error/i.test(text);
+  if (/^\s*error/i.test(text)) return { ok: false, reason: "callmebot_refuse" };
+  return { ok: true };
 }
 
 /**
@@ -203,25 +223,27 @@ export async function notifyWhatsApp(lead: Lead): Promise<Delivery> {
   const phoneId = process.env.WHATSAPP_PHONE_NUMBER_ID?.trim();
   const metaReady = Boolean(token && phoneId);
   const apikey = process.env.CALLMEBOT_APIKEY?.trim();
-  if (!metaReady && !apikey) return { channel: "whatsapp", configured: false, ok: false };
+  if (!metaReady && !apikey) return { channel: "whatsapp", configured: false, ok: false, reason: "non_configure" };
 
+  const reasons: string[] = [];
   if (metaReady) {
     try {
-      if (await sendMetaMessage(lead, token as string, phoneId as string)) {
-        return { channel: "whatsapp", configured: true, ok: true };
-      }
-    } catch {
+      const meta = await sendMetaMessage(lead, token as string, phoneId as string);
+      if (meta.ok) return { channel: "whatsapp", configured: true, ok: true };
+      reasons.push(`meta:${meta.reason ?? "echec"}`);
+    } catch (error) {
       // On tente le repli CallMeBot s'il est configuré.
+      reasons.push(`meta:${networkReason(error)}`);
     }
   }
   if (apikey) {
     try {
-      if (await sendCallMeBot(lead, apikey)) {
-        return { channel: "whatsapp", configured: true, ok: true };
-      }
-    } catch {
-      // Échec du canal : le statut est renvoyé plus bas.
+      const callme = await sendCallMeBot(lead, apikey);
+      if (callme.ok) return { channel: "whatsapp", configured: true, ok: true };
+      reasons.push(`callmebot:${callme.reason ?? "echec"}`);
+    } catch (error) {
+      reasons.push(`callmebot:${networkReason(error)}`);
     }
   }
-  return { channel: "whatsapp", configured: true, ok: false };
+  return { channel: "whatsapp", configured: true, ok: false, reason: reasons.join(";") || "echec" };
 }
