@@ -16,7 +16,7 @@ export type Lead = {
 };
 
 export type Delivery = {
-  channel: "email" | "sheet" | "whatsapp";
+  channel: "email" | "sheet" | "whatsapp" | "tally" | "web3forms";
   configured: boolean;
   ok: boolean;
   /** Code technique court, sans donnée personnelle, pour les journaux Vercel. */
@@ -142,6 +142,80 @@ export async function notifyGoogleSheet(lead: Lead): Promise<Delivery> {
     return { channel: "sheet", configured: true, ok: false, reason };
   } catch (error) {
     return { channel: "sheet", configured: true, ok: false, reason: networkReason(error) };
+  }
+}
+
+/** Envoie la demande à Tally via leur API publique. */
+export async function notifyTally(lead: Lead): Promise<Delivery> {
+  const apikey = process.env.TALLY_API_KEY?.trim();
+  if (!apikey) return { channel: "tally", configured: false, ok: false, reason: "non_configure" };
+
+  const url = `https://api.tally.so/v1/forms/${apikey}/responses`;
+  try {
+    const res = await fetch(url, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify(lead),
+      signal: AbortSignal.timeout(TIMEOUT_MS),
+    });
+    if (!res.ok) {
+      const text = await res.text().catch(() => "");
+      return { channel: "tally", configured: true, ok: false, reason: `http_${res.status}` };
+    }
+    return { channel: "tally", configured: true, ok: true };
+  } catch (error) {
+    return { channel: "tally", configured: true, ok: false, reason: "reseau" };
+  }
+}
+
+/** Envoie la demande à Web3Forms (https://api.web3forms.com/submit). */
+export async function notifyWeb3Forms(lead: Lead): Promise<Delivery> {
+  const accessKey =
+    process.env.WEB3FORMS_ACCESS_KEY !== undefined
+      ? process.env.WEB3FORMS_ACCESS_KEY.trim()
+      : "cd4e7984-99bc-4272-ad5e-c2d9f3b369ba";
+  if (!accessKey) return { channel: "web3forms", configured: false, ok: false, reason: "non_configure" };
+
+  const endpoint = process.env.WEB3FORMS_ENDPOINT?.trim() || "https://api.web3forms.com/submit";
+  try {
+    const res = await fetch(endpoint, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Accept: "application/json",
+      },
+      body: JSON.stringify({
+        access_key: accessKey,
+        subject: `Demande de devis ${lead.ref} — ${lead.company} (${lead.need})`,
+        from_name: `${lead.name} (${lead.company})`,
+        replyto: lead.email || undefined,
+        ref: lead.ref,
+        name: lead.name,
+        company: lead.company,
+        phone: lead.phone,
+        email: lead.email || "—",
+        need: lead.need,
+        pcs: lead.pcs,
+        message: lead.message,
+        source: lead.source,
+      }),
+      signal: AbortSignal.timeout(TIMEOUT_MS),
+    });
+    if (!res.ok) return { channel: "web3forms", configured: true, ok: false, reason: `http_${res.status}` };
+    const payload = (await res.json().catch(() => null)) as { success?: boolean; message?: string } | null;
+    if (payload?.success === false) {
+      return {
+        channel: "web3forms",
+        configured: true,
+        ok: false,
+        reason: typeof payload.message === "string" ? clip(payload.message, 80) : "reponse_invalide",
+      };
+    }
+    return { channel: "web3forms", configured: true, ok: true };
+  } catch (error) {
+    return { channel: "web3forms", configured: true, ok: false, reason: networkReason(error) };
   }
 }
 
