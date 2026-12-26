@@ -124,7 +124,6 @@ async function startApp(overrides = {}) {
     RESEND_API_KEY: "",
     CONTACT_TO_EMAIL: "",
     GOOGLE_SHEETS_WEBHOOK_URL: "",
-    GOOGLE_SHEETS_SECRET: "",
     WHATSAPP_ACCESS_TOKEN: "",
     WHATSAPP_PHONE_NUMBER_ID: "",
     WHATSAPP_TO: "",
@@ -196,7 +195,6 @@ try {
     reset();
     const app = await startApp({
       GOOGLE_SHEETS_WEBHOOK_URL: `http://127.0.0.1:${mockPort}/sheet`,
-      GOOGLE_SHEETS_SECRET: "secret-sheet-test",
       WHATSAPP_ACCESS_TOKEN: "token-meta-test",
       WHATSAPP_PHONE_NUMBER_ID: "123456789",
       WHATSAPP_TO: "034 00 000 00", // numéro local : doit devenir 261340000000
@@ -216,7 +214,7 @@ try {
     ok("CallMeBot non appelé quand Meta réussit", callmes.length === 0, `appels=${callmes.length}`);
 
     const sheet = sheets[0];
-    ok("Sheets : POST JSON avec le secret", sheet?.method === "POST" && sheet?.body?.secret === "secret-sheet-test");
+    ok("Sheets : POST JSON sans secret partagé", sheet?.method === "POST" && sheet?.body?.secret === undefined);
     const lead = sheet?.body?.lead ?? {};
     ok("Sheets : référence structurée", /^IM-\d{8}-[A-Z0-9]{4}$/.test(lead.ref ?? ""), lead.ref);
     ok(
@@ -334,7 +332,6 @@ try {
     reset();
     const app = await startApp({
       GOOGLE_SHEETS_WEBHOOK_URL: `http://127.0.0.1:${mockPort}/sheet`,
-      GOOGLE_SHEETS_SECRET: "secret-sheet-test",
     });
     apps.push(app);
     const res = await postContact(app.baseUrl, makePayload());

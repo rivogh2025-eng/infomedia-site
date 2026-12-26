@@ -127,7 +127,8 @@ export async function notifyGoogleSheet(lead: Lead): Promise<Delivery> {
     const res = await fetch(url, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ secret: process.env.GOOGLE_SHEETS_SECRET?.trim() ?? "", lead }),
+      // L'URL /exec du script est le secret : elle n'est jamais exposée au navigateur.
+      body: JSON.stringify({ lead }),
       redirect: "follow",
       signal: AbortSignal.timeout(TIMEOUT_MS),
     });

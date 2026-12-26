@@ -3,22 +3,21 @@
  *
  * Installation (5 minutes) :
  *  1. Créer un Google Sheet (ou ouvrir celui qui doit recevoir les demandes).
- *  2. Dans ce fichier : Extensions → Apps Script, effacer le contenu par défaut,
- *     coller ce script, puis remplacer SECRET par une longue phrase secrète.
+ *  2. Dans ce fichier : Extensions → Apps Script, effacer le contenu par défaut
+ *     et coller tout ce script (aucun secret à modifier).
  *  3. Déployer → Nouveau déploiement → type « Application web » :
  *       - Exécuter en tant que : moi
  *       - Qui a accès : tout le monde
  *     puis copier l'URL du déploiement (elle finit par /exec).
- *  4. Sur Vercel (ou dans .env.local), définir :
+ *  4. Sur Vercel (ou dans .env.local), définir uniquement :
  *       GOOGLE_SHEETS_WEBHOOK_URL = l'URL copiée
- *       GOOGLE_SHEETS_SECRET     = le même SECRET que ci-dessous
  *
- * Le script accepte uniquement les POST contenant le bon secret, ajoute une ligne
- * par demande (sans doublon de référence) et répond en JSON { ok: true }.
+ * Important : l'URL /exec est le secret. Ne la partagez pas et ne la mettez jamais
+ * dans un site public ou un dépôt Git. Le script accepte les POST JSON { lead },
+ * ajoute une ligne par demande (sans doublon de référence) et répond { ok: true }.
  * Après modification du script : Déployer → Gérer les déploiements → Modifier → Nouvelle version.
  */
 
-const SECRET = "REMPLACEZ_MOI_PAR_UNE_LONGUE_PHRASE_SECRETE";
 const SHEET_NAME = "Demandes";
 const HEADERS = [
   "Référence",
@@ -52,11 +51,11 @@ function doPost(e) {
       return json_({ ok: false, error: "JSON invalide." });
     }
 
-    if (!SECRET || SECRET.indexOf("REMPLACEZ_MOI") === 0 || body.secret !== SECRET) {
-      return json_({ ok: false, error: "Non autorisé." });
+    var lead = body && body.lead;
+    if (!lead || typeof lead !== "object") {
+      return json_({ ok: false, error: "Demande manquante." });
     }
 
-    var lead = body.lead || {};
     var required = ["ref", "name", "company", "phone", "need", "message"];
     for (var i = 0; i < required.length; i++) {
       if (!lead[required[i]] || typeof lead[required[i]] !== "string") {

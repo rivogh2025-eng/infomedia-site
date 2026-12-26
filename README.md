@@ -37,7 +37,7 @@ npm run test:notify            # démarre un faux service Sheets / Meta / CallMe
 | Canal | Variables d'environnement | Rôle |
 | --- | --- | --- |
 | E-mail (Resend) | `RESEND_API_KEY`, `CONTACT_TO_EMAIL`, `CONTACT_FROM_EMAIL` | Notification e-mail |
-| Google Sheets | `GOOGLE_SHEETS_WEBHOOK_URL`, `GOOGLE_SHEETS_SECRET` | Ajoute une ligne au tableau de suivi |
+| Google Sheets | `GOOGLE_SHEETS_WEBHOOK_URL` | Ajoute une ligne au tableau de suivi (l'URL `/exec` sert de secret) |
 | WhatsApp (Meta) | `WHATSAPP_ACCESS_TOKEN`, `WHATSAPP_PHONE_NUMBER_ID`, `WHATSAPP_TO`, `WHATSAPP_TEMPLATE_NAME`, `WHATSAPP_TEMPLATE_LANG` | Notification WhatsApp via l'API officielle |
 | WhatsApp (CallMeBot) | `CALLMEBOT_APIKEY`, `CALLMEBOT_PHONE` | Notification WhatsApp simple, sans compte Meta ; sert aussi de repli |
 
@@ -55,18 +55,15 @@ Protections conservées : validation zod (client + serveur), champ piège (honey
 ### 2. Google Sheets (environ 5 minutes, gratuit)
 
 1. Ouvrir le Google Sheet qui doit recevoir les demandes (ou en créer un).
-2. Menu **Extensions → Apps Script**, effacer le contenu par défaut et coller tout le fichier `tools/google-sheet.gs`.
-3. Dans la première ligne du script, remplacer `REMPLACEZ_MOI_PAR_UNE_LONGUE_PHRASE_SECRETE` par une phrase secrète (par exemple `node -e "console.log(require('crypto').randomBytes(24).toString('hex'))"`).
-4. Cliquer **Déployer → Nouveau déploiement → Application web** :
+2. Menu **Extensions → Apps Script**, effacer le contenu par défaut et coller tout le fichier `tools/google-sheet.gs` (aucun secret à modifier).
+3. Cliquer **Déployer → Nouveau déploiement → Application web** :
    - **Exécuter en tant que** : moi
    - **Qui a accès** : tout le monde
    - Valider les autorisations demandées, puis copier l'**URL de l'application web** (elle finit par `/exec`).
-5. Ajouter les variables :
-   - `GOOGLE_SHEETS_WEBHOOK_URL=https://script.google.com/macros/s/.../exec`
-   - `GOOGLE_SHEETS_SECRET=la même phrase secrète que dans le script`
-6. Envoyer une demande depuis le site : un onglet **Demandes** est créé automatiquement avec les colonnes `Référence`, `Reçue le (Antananarivo)`, `Nom`, `Entreprise`, `Téléphone`, `E-mail`, `Besoin`, `Postes (approx.)`, `Message`, `Source`.
+4. Ajouter l'unique variable `GOOGLE_SHEETS_WEBHOOK_URL=https://script.google.com/macros/s/.../exec`. Ne jamais rendre cette URL publique ni la commiter : elle sert de secret et permet d'ajouter des lignes.
+5. Envoyer une demande depuis le site : un onglet **Demandes** est créé automatiquement avec les colonnes `Référence`, `Reçue le (Antananarivo)`, `Nom`, `Entreprise`, `Téléphone`, `E-mail`, `Besoin`, `Postes (approx.)`, `Message`, `Source`.
 
-Le script vérifie le secret, évite les doublons de référence, neutralise les débuts de texte interprétables comme formules et répond `{ "ok": true }`. Après toute modification du script : **Déployer → Gérer les déploiements → Modifier → Nouvelle version**.
+Le script évite les doublons de référence, neutralise les débuts de texte interprétables comme formules et répond `{ "ok": true }`. Après toute modification du script : **Déployer → Gérer les déploiements → Modifier → Nouvelle version**. Si l'ancien script contient encore `const SECRET`, un `Non autorisé.` est renvoyé : il faut le remplacer par la version sans secret et créer un nouveau déploiement.
 
 ### 3. WhatsApp — option A : CallMeBot (la plus simple)
 
@@ -102,7 +99,7 @@ Chaque demande arrive sous forme de message structuré : référence, date, nom,
 
 ### Données envoyées
 
-Google Sheets reçoit un JSON `{ secret, lead }` avec `lead = { ref, receivedAt, name, company, phone, email, need, pcs, message, source }` (`ref` au format `IM-AAAAMMJJ-XXXX`, `receivedAt` en ISO 8601, `source: "site-web"`).
+Google Sheets reçoit un JSON `{ lead }` avec `lead = { ref, receivedAt, name, company, phone, email, need, pcs, message, source }` (`ref` au format `IM-AAAAMMJJ-XXXX`, `receivedAt` en ISO 8601, `source: "site-web"`).
 WhatsApp reçoit les mêmes informations mises en forme (gras WhatsApp, date à l'heure d'Antananarivo) ou les 7 variables du modèle Meta.
 
 ### Mettre les variables en ligne
