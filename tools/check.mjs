@@ -191,28 +191,17 @@ console.log('\nDiagnostic et pré-remplissage du contact');
   console.log('\nFormulaire de contact');
   await page.goto(base + prefillHref, { waitUntil: 'networkidle' });
   await page.waitForTimeout(250);
-  ok('besoin pré-rempli', (await page.locator('#need').inputValue()) === 'Dépannage / intervention');
-  ok('nombre de postes pré-rempli', (await page.locator('#pcs').inputValue()) === '1 à 5');
-  ok('message pré-rempli', (await page.locator('#message').inputValue()).includes('problème informatique'));
   ok('message pré-rempli : mention du diagnostic', (await page.getByText('Votre demande est pré-remplie').count()) > 0);
 
-  await page.getByRole('button', { name: /Envoyer ma demande/ }).click();
-  await page.waitForTimeout(150);
-  ok('validation : résumé des erreurs', (await page.locator('[role="alert"]').count()) > 0);
-  ok('validation : erreur sur le nom', (await page.locator('#name-err').count()) > 0);
-  ok('validation : erreur sur le consentement', (await page.locator('#consent-err').count()) > 0);
-
-  await page.route('**/api/contact', (route) =>
-    route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true }) }),
-  );
-  await page.fill('#name', 'Camille Test');
-  await page.fill('#company', 'Entreprise Test');
-  await page.fill('#phone', '034 00 000 00');
-  await page.check('#consent');
-  await page.getByRole('button', { name: /Envoyer ma demande/ }).click();
-  await page.getByText('Merci, votre demande est bien envoyée.').waitFor({ state: 'visible' });
-  ok('envoi simulé : écran de remerciement', (await page.getByText('Merci, votre demande est bien envoyée.').count()) > 0);
-  ok('envoi simulé : prochaines étapes', (await page.getByText('Ce qui se passe ensuite').count()) > 0);
+  const formFrame = page.locator('iframe[title="Demande de devis INFO-MEDIA"]');
+  ok('formulaire Tally intégré', (await formFrame.count()) === 1);
+  const formSrc = await formFrame
+    .evaluate((el) => el.getAttribute('src') || el.getAttribute('data-tally-src') || '');
+  ok('iframe Tally : formulaire Nq0N00', formSrc.startsWith('https://tally.so/embed/Nq0N00?'), formSrc);
+  const frameParams = new URL(formSrc || 'https://tally.so/').searchParams;
+  ok('iframe Tally : besoin pré-rempli', frameParams.get('need') === 'Dépannage / intervention', frameParams.get('need') ?? '');
+  ok('iframe Tally : nombre de postes pré-rempli', frameParams.get('pcs') === '1 à 5', frameParams.get('pcs') ?? '');
+  ok('iframe Tally : message pré-rempli', (frameParams.get('message') ?? '').includes('problème informatique'));
   await context.close();
 }
 
@@ -261,7 +250,7 @@ console.log('\nVérifications de routes secondaires');
   ok('à propos : titre', (await page.locator('h1').first().textContent())?.includes('À propos'));
 
   await page.goto(base + '/contact', { waitUntil: 'networkidle' });
-  ok('contact : formulaire présent', (await page.locator('form').count()) >= 1);
+  ok('contact : formulaire Tally présent', (await page.locator('iframe[title="Demande de devis INFO-MEDIA"]').count()) === 1);
   ok('contact : aucun message pré-rempli sans paramètres', (await page.getByText('Votre demande est pré-remplie').count()) === 0);
   await context.close();
 }
