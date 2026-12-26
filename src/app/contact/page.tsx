@@ -1,8 +1,8 @@
 import type { Metadata } from "next";
 import { Btn } from "@/components/Button";
-import ContactForm from "@/components/ContactForm";
 import CopyButton from "@/components/CopyButton";
 import { Icon } from "@/components/Icon";
+import TallyEmbed from "@/components/TallyEmbed";
 import { PageHero, Section } from "@/components/ui";
 import { site, wa } from "@/lib/site";
 
@@ -25,6 +25,19 @@ export default async function Contact({ searchParams }: { searchParams: SearchPa
     message: pick("message"),
   };
   const prefilled = Boolean(defaults.need || defaults.pcs || defaults.message);
+
+  // Formulaire Tally intégré (https://tally.so/r/Nq0N00) ; les paramètres sont transmis
+  // aux champs cachés Tally « need », « pcs » et « message » s'ils sont configurés.
+  const tallyParams = new URLSearchParams({
+    alignLeft: "1",
+    hideTitle: "1",
+    transparentBackground: "1",
+    dynamicHeight: "1",
+  });
+  if (defaults.need) tallyParams.set("need", defaults.need);
+  if (defaults.pcs) tallyParams.set("pcs", defaults.pcs);
+  if (defaults.message) tallyParams.set("message", defaults.message);
+  const tallySrc = `https://tally.so/embed/Nq0N00?${tallyParams.toString()}`;
 
   return (
     <>
@@ -53,10 +66,9 @@ export default async function Contact({ searchParams }: { searchParams: SearchPa
                 </p>
               </div>
             )}
-            <ContactForm
-              key={`${defaults.need ?? ""}|${defaults.pcs ?? ""}|${defaults.message ?? ""}`}
-              defaults={defaults}
-            />
+            <div className="overflow-hidden rounded-3xl border border-slate-200 bg-white p-2 shadow-sm sm:p-4">
+              <TallyEmbed src={tallySrc} title="Demande de devis INFO-MEDIA" />
+            </div>
           </div>
 
           <aside className="space-y-5">
