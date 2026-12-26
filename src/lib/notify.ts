@@ -170,15 +170,32 @@ export async function notifyTally(lead: Lead): Promise<Delivery> {
   }
 }
 
+const WEB3FORMS_ENDPOINT = "https://api.web3forms.com/submit";
+// Clé publique Web3Forms (conçue pour être exposée côté client, cf. app.web3forms.com).
+const WEB3FORMS_ACCESS_KEY = "cd4e7984-99bc-4272-ad5e-c2d9f3b369ba";
+
+/** URL d'envoi : par défaut Web3Forms, surcharge possible uniquement vers Web3Forms ou un serveur local (tests). */
+function web3formsEndpoint(): string {
+  const raw = process.env.WEB3FORMS_ENDPOINT?.trim();
+  if (!raw) return WEB3FORMS_ENDPOINT;
+  try {
+    const url = new URL(raw);
+    if (
+      (url.protocol === "https:" || url.protocol === "http:") &&
+      ["api.web3forms.com", "127.0.0.1", "localhost"].includes(url.hostname)
+    ) {
+      return raw;
+    }
+  } catch {
+    // URL invalide : on utilise l'adresse officielle.
+  }
+  return WEB3FORMS_ENDPOINT;
+}
+
 /** Envoie la demande à Web3Forms (https://api.web3forms.com/submit). */
 export async function notifyWeb3Forms(lead: Lead): Promise<Delivery> {
-  const accessKey =
-    process.env.WEB3FORMS_ACCESS_KEY !== undefined
-      ? process.env.WEB3FORMS_ACCESS_KEY.trim()
-      : "cd4e7984-99bc-4272-ad5e-c2d9f3b369ba";
-  if (!accessKey) return { channel: "web3forms", configured: false, ok: false, reason: "non_configure" };
-
-  const endpoint = process.env.WEB3FORMS_ENDPOINT?.trim() || "https://api.web3forms.com/submit";
+  const accessKey = WEB3FORMS_ACCESS_KEY;
+  const endpoint = web3formsEndpoint();
   try {
     const res = await fetch(endpoint, {
       method: "POST",

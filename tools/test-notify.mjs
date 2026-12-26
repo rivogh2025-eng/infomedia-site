@@ -49,6 +49,12 @@ const mock = http.createServer((req, res) => {
       res.end(JSON.stringify({ success: true, message: "Email sent successfully!" }));
       return;
     }
+    if (url.pathname === "/fail") {
+      state.calls.push({ method: req.method, path: url.pathname, headers: req.headers, body });
+      res.writeHead(500, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ success: false, message: "Server error" }));
+      return;
+    }
     res.writeHead(404, { "Content-Type": "text/plain" });
     res.end("not found");
   });
@@ -80,7 +86,6 @@ async function startApp(overrides = {}) {
     ...process.env,
     NODE_ENV: "production",
     NEXT_TELEMETRY_DISABLED: "1",
-    WEB3FORMS_ACCESS_KEY: "test-web3forms-key",
     WEB3FORMS_ENDPOINT: `http://127.0.0.1:${mockPort}/submit`,
     ...overrides,
   };
@@ -148,7 +153,7 @@ async function runTests() {
     ok("Web3Forms appelé une fois", state.calls.length === 1, `appels=${state.calls.length}`);
     const call = state.calls[0];
     ok("Web3Forms : méthode POST", call?.method === "POST", `méthode=${call?.method}`);
-    ok("Web3Forms : access_key transmis", call?.body?.access_key === "test-web3forms-key", `key=${call?.body?.access_key}`);
+    ok("Web3Forms : access_key transmis", call?.body?.access_key === "cd4e7984-99bc-4272-ad5e-c2d9f3b369ba", `key=${call?.body?.access_key}`);
     ok("Web3Forms : champs de la demande présents", call?.body?.name === "Camille Test" && call?.body?.company === "Entreprise Test");
   }
 
@@ -160,14 +165,15 @@ async function runTests() {
     ok("aucun canal appelé", state.calls.length === 0, `appels=${state.calls.length}`);
   }
 
-  console.log("\n3. Web3Forms non configuré → 503");
+  console.log("\n3. Web3Forms en échec → 503");
   {
     reset();
-    const app = await startApp({ WEB3FORMS_ACCESS_KEY: "" });
+    const app = await startApp({ WEB3FORMS_ENDPOINT: `http://127.0.0.1:${mockPort}/fail` });
     apps.push(app);
     const res = await postContact(app.baseUrl, makePayload());
     ok("réponse 503", res.status === 503, `${res.status}`);
-    ok("aucun appel réseau", state.calls.length === 0, `appels=${state.calls.length}`);
+    ok("appel unique à Web3Forms", state.calls.length === 1, `appels=${state.calls.length}`);
+    ok("aucune donnée personnelle renvoyée au client", res.json.error === "Envoi indisponible.");
   }
 
   for (const app of apps.splice(0)) stopApp(app.child);
