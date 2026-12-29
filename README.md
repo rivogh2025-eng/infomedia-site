@@ -29,8 +29,34 @@ Les tests Playwright ont besoin de `playwright` installé globalement (`npm i -g
 Le formulaire de la page `/contact` est le formulaire Tally **« Devis INFO-MEDIA »** (`https://tally.so/r/Nq0N00`). Il est intégré directement dans la page par `src/components/TallyEmbed.tsx`, qui charge le script officiel `https://tally.so/widgets/embed.js` et affiche l'iframe `https://tally.so/embed/Nq0N00`.
 
 - **Réponses** : dans Tally, ouvrir le formulaire → onglet **Submissions**.
-- **Notifications e-mail** : dans Tally, formulaire → **Settings → Notifications**, activer l'e-mail et indiquer l'adresse qui doit recevoir les demandes.
-- **Champs et textes du formulaire** : tout se modifie dans l'éditeur Tally ; le site n'a pas de backend ni de clé d'API pour le formulaire.
+- **Notifications e-mail** : dans Tally, formulaire → **Settings → Notifications**, activer l'e-mail et indiquer l'adresse qui doit recevoir les demandes. À garder activé en secours.
+- **Champs et textes du formulaire** : tout se modifie dans l'éditeur Tally ; le site n'a pas de clé d'API pour le formulaire.
+
+### Alertes WhatsApp des demandes (Tally → site → pingwa)
+
+Chaque nouvelle réponse du formulaire « Devis INFO-MEDIA » peut arriver sur WhatsApp :
+
+```
+Tally (webhook) → https://infomedia-site.vercel.app/api/tally-webhook?token=… → pingwa → WhatsApp
+```
+
+- La route `src/app/api/tally-webhook/route.ts` vérifie le jeton secret de l'URL (et la signature `Tally-Signature` si `TALLY_SIGNING_SECRET` est renseigné), met en forme toutes les réponses (`src/lib/tally-whatsapp.ts`) puis appelle `POST https://pingwa.dev/v1/notify` avec la clé `PINGWA_API_KEY`. Le message part uniquement vers le numéro qui a activé la clé pingwa ; aucun visiteur ne reçoit de message.
+- **pingwa** passe par l'API officielle WhatsApp (Meta) : aucun QR code, le numéro personnel n'est pas lié. Le plan gratuit comprend **30 messages par mois** ; ensuite packs sans abonnement (5 $ pour 250 messages) ou offre Pro (9 $/mois pour 500 messages). Messages supprimés après 30 jours, serveurs en Pologne. Service indépendant : garder les e-mails Tally en secours.
+- Le message est limité à 1 000 caractères (limite pingwa : 1 024) ; les messages très longs sont coupés avec « … ».
+
+**Mise en place (une seule fois) :**
+
+1. Depuis le téléphone qui doit recevoir les alertes, envoyer `join forms` sur WhatsApp au **+48 697 317 731** (`https://wa.me/48697317731?text=join%20forms`). La réponse contient la clé `pw_…`.
+2. Renseigner dans Vercel (Settings → Environment Variables, Production) :
+   - `PINGWA_API_KEY` = la clé `pw_…` (secrète) ;
+   - `TALLY_WEBHOOK_SECRET` = une chaîne aléatoire longue (ex. `openssl rand -hex 32` ou 32 caractères aléatoires) ;
+   - `TALLY_SIGNING_SECRET` = facultatif, même valeur que le « signing secret » ajouté dans Tally.
+3. Dans Tally : formulaire → **Integrations → Webhooks → Endpoint URL** :
+   `https://infomedia-site.vercel.app/api/tally-webhook?token=<TALLY_WEBHOOK_SECRET>`
+   Si un signing secret est configuré dans Tally, ajouter la même valeur dans `TALLY_SIGNING_SECRET`, puis redéployer.
+4. Envoyer une vraie demande depuis `/contact` et vérifier la réception WhatsApp (et l'onglet Tally → Webhooks pour le journal des livraisons).
+
+**Test local de la route** (sans pingwa) : lancer un faux serveur sur `http://127.0.0.1:4010`, puis `PINGWA_API_BASE=http://127.0.0.1:4010` avec `PINGWA_API_KEY=test` et `TALLY_WEBHOOK_SECRET=test` ; envoyer un POST JSON de webhook Tally sur `/api/tally-webhook?token=test`. Sans variables configurées, la route répond `503 not_configured`.
 
 ### Pré-remplissage depuis le diagnostic
 
@@ -41,7 +67,7 @@ Pour que Tally remplisse réellement les questions, ajouter dans l'éditeur Tall
 
 ## Déployer sur Vercel
 
-Le projet est relié à GitHub : chaque push sur `main` déclenche un déploiement Vercel. Les seules variables utiles sont `NEXT_PUBLIC_SITE_URL` (adresse finale) et, si souhaité, `NEXT_PUBLIC_FACEBOOK_URL` (voir `.env.example`).
+Le projet est relié à GitHub : chaque push sur `main` déclenche un déploiement Vercel. Les variables utiles sont `NEXT_PUBLIC_SITE_URL` (adresse finale), `NEXT_PUBLIC_FACEBOOK_URL` si souhaité, et pour les alertes WhatsApp `PINGWA_API_KEY`, `TALLY_WEBHOOK_SECRET` et éventuellement `TALLY_SIGNING_SECRET` (voir `.env.example`).
 
 En cas de déploiement manuel : `npx vercel` puis `npx vercel --prod`. Domaine personnalisé : Vercel → Settings → Domains.
 
@@ -51,6 +77,7 @@ En cas de déploiement manuel : `npx vercel` puis `npx vercel --prod`. Domaine p
 - `src/app/page.tsx` : accueil (hero + carte de suivi illustrative, problème, avant/après, offres, périmètre, méthode, diagnostic, zone, services complémentaires, FAQ).
 - `src/app/*/page.tsx` : services, maintenance, à propos, contact, mentions légales ; `not-found.tsx` pour les 404.
 - `src/app/contact/page.tsx` : page contact (coordonnées, formulaire Tally intégré, « Ce qui se passe ensuite »).
+- `src/app/api/tally-webhook/route.ts` + `src/lib/tally-whatsapp.ts` : relais webhook Tally → alerte WhatsApp pingwa (désactivé tant que les variables ne sont pas renseignées).
 - `src/app/layout.tsx` : métadonnées, Open Graph, JSON-LD (LocalBusiness, WebSite, FAQPage), en-tête, pied de page, barre mobile.
 - `src/components/` : `Header`, `Footer`, `StickyBar`, `TallyEmbed`, `Diagnostic`, `CopyButton`, `Reveal`, `Icon`, `Button`, `ui.tsx` (sections partagées).
 - `src/app/globals.css` + `tailwind.config.js` : polices locales (Fraunces, Lexend Deca), palette navy/teal/paper/sand, animations, impression.
