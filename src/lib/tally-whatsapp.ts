@@ -1,6 +1,6 @@
 /**
- * Mise en forme d'une réponse Tally pour une alerte WhatsApp (pingwa).
- * Le message est limité à 1000 caractères (pingwa accepte 1024 caractères max).
+ * Mise en forme des réponses du formulaire Tally pour les alertes
+ * (WhatsApp via pingwa et e-mail via Brevo).
  */
 
 export type TallyField = {
@@ -25,16 +25,32 @@ export type TallyWebhookPayload = {
   };
 };
 
+export type TallyKnownKey =
+  | "name"
+  | "company"
+  | "phone"
+  | "email"
+  | "seats"
+  | "need"
+  | "message";
+
+export type TallyAnswer = {
+  key?: TallyKnownKey;
+  label: string;
+  value: string;
+  emoji?: string;
+};
+
 export const MAX_WHATSAPP_MESSAGE_LENGTH = 1000;
 
-const KNOWN_FIELDS: Array<{ pattern: RegExp; label: string }> = [
-  { pattern: /^nom\b|nom du demandeur/, label: "👤 Nom" },
-  { pattern: /entreprise|societe/, label: "🏢 Entreprise" },
-  { pattern: /telephone|whatsapp|portable/, label: "📞 Téléphone / WhatsApp" },
-  { pattern: /e-?mail|courriel/, label: "✉️ E-mail" },
-  { pattern: /poste/, label: "💻 Postes" },
-  { pattern: /type de besoin|^besoin$/, label: "🛠️ Besoin" },
-  { pattern: /message|besoin detaille|description/, label: "💬 Message" },
+const KNOWN_FIELDS: Array<{ pattern: RegExp; key: TallyKnownKey; label: string; emoji: string }> = [
+  { pattern: /^nom\b|nom du demandeur/, key: "name", label: "Nom", emoji: "👤" },
+  { pattern: /entreprise|societe/, key: "company", label: "Entreprise", emoji: "🏢" },
+  { pattern: /telephone|whatsapp|portable/, key: "phone", label: "Téléphone / WhatsApp", emoji: "📞" },
+  { pattern: /e-?mail|courriel/, key: "email", label: "E-mail", emoji: "✉️" },
+  { pattern: /poste/, key: "seats", label: "Postes", emoji: "💻" },
+  { pattern: /type de besoin|^besoin$/, key: "need", label: "Besoin", emoji: "🛠️" },
+  { pattern: /message|besoin detaille|description/, key: "message", label: "Message", emoji: "💬" },
 ];
 
 function normalizeLabel(label: string): string {
@@ -67,7 +83,36 @@ function formatValue(value: unknown): string {
   return "";
 }
 
-function formatDateTime(iso?: string): string {
+/**
+ * Réponses utiles du formulaire, dans l'ordre, sans la case de consentement.
+ * Les champs inconnus sont conservés avec leur libellé Tally.
+ */
+export function collectTallyAnswers(payload: TallyWebhookPayload): TallyAnswer[] {
+  const fields = Array.isArray(payload.data?.fields) ? payload.data.fields : [];
+  const answers: TallyAnswer[] = [];
+
+  for (const field of fields) {
+    const rawLabel = typeof field.label === "string" ? field.label.trim() : "";
+    if (!rawLabel) continue;
+    const normalized = normalizeLabel(rawLabel);
+    if (/accepte|consent/.test(normalized)) continue;
+
+    const value = formatValue(field.value);
+    if (!value) continue;
+
+    const known = KNOWN_FIELDS.find(({ pattern }) => pattern.test(normalized));
+    if (known) {
+      answers.push({ key: known.key, label: known.label, value, emoji: known.emoji });
+    } else {
+      answers.push({ label: rawLabel, value });
+    }
+  }
+
+  return answers;
+}
+
+/** Date et heure de réception, à l'heure de Madagascar. */
+export function formatTallyDate(iso?: string): string {
   if (!iso) return "";
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return "";
@@ -96,36 +141,23 @@ function truncateMessage(text: string, maxLength: number): string {
 }
 
 /**
- * Transforme le payload webhook Tally en message lisible :
+ * Transforme le payload webhook Tally en message WhatsApp lisible :
  *
  * 📋 Nouvelle demande — INFO-MEDIA
  * 🕒 28/12/2026 17:45
  * 👤 Nom : ...
  * 🏢 Entreprise : ...
  * ...
- *
- * Les champs inconnus sont conservés avec leur libellé Tally ; la case de
- * consentement est ignorée.
  */
 export function formatTallyWhatsAppMessage(payload: TallyWebhookPayload): string {
-  const data = payload.data ?? {};
-  const fields = Array.isArray(data.fields) ? data.fields : [];
   const lines: string[] = ["📋 Nouvelle demande — INFO-MEDIA"];
 
-  const when = formatDateTime(data.createdAt ?? payload.createdAt);
+  const when = formatTallyDate(payload.data?.createdAt ?? payload.createdAt);
   if (when) lines.push(`🕒 ${when}`);
 
-  for (const field of fields) {
-    const rawLabel = typeof field.label === "string" ? field.label.trim() : "";
-    if (!rawLabel) continue;
-    const normalized = normalizeLabel(rawLabel);
-    if (/accepte|consent/.test(normalized)) continue;
-
-    const value = formatValue(field.value);
-    if (!value) continue;
-
-    const known = KNOWN_FIELDS.find(({ pattern }) => pattern.test(normalized));
-    lines.push(`${known ? known.label : `• ${rawLabel}`} : ${value}`);
+  for (const answer of collectTallyAnswers(payload)) {
+    const label = answer.emoji ? `${answer.emoji} ${answer.label}` : `• ${answer.label}`;
+    lines.push(`${label} : ${answer.value}`);
   }
 
   return truncateMessage(lines.join("\n"), MAX_WHATSAPP_MESSAGE_LENGTH);

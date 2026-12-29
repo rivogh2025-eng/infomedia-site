@@ -32,31 +32,42 @@ Le formulaire de la page `/contact` est le formulaire Tally **« Devis INFO-MEDI
 - **Notifications e-mail** : dans Tally, formulaire → **Settings → Notifications**, activer l'e-mail et indiquer l'adresse qui doit recevoir les demandes. À garder activé en secours.
 - **Champs et textes du formulaire** : tout se modifie dans l'éditeur Tally ; le site n'a pas de clé d'API pour le formulaire.
 
-### Alertes WhatsApp des demandes (Tally → site → pingwa)
+### Alertes des demandes (Tally → site → WhatsApp pingwa et/ou e-mail Brevo)
 
-Chaque nouvelle réponse du formulaire « Devis INFO-MEDIA » peut arriver sur WhatsApp :
+Chaque nouvelle réponse du formulaire « Devis INFO-MEDIA » peut arriver sur WhatsApp, par e-mail, ou les deux :
 
 ```
-Tally (webhook) → https://infomedia-site.vercel.app/api/tally-webhook?token=… → pingwa → WhatsApp
+Tally (webhook) → https://infomedia-site.vercel.app/api/tally-webhook?token=… ─┬→ pingwa → WhatsApp
+                                                                                  └→ Brevo → e-mail (1 ou plusieurs destinataires)
 ```
 
-- La route `src/app/api/tally-webhook/route.ts` vérifie le jeton secret de l'URL (et la signature `Tally-Signature` si `TALLY_SIGNING_SECRET` est renseigné), met en forme toutes les réponses (`src/lib/tally-whatsapp.ts`) puis appelle `POST https://pingwa.dev/v1/notify` avec la clé `PINGWA_API_KEY`. Le message part uniquement vers le numéro qui a activé la clé pingwa ; aucun visiteur ne reçoit de message.
-- **pingwa** passe par l'API officielle WhatsApp (Meta) : aucun QR code, le numéro personnel n'est pas lié. Le plan gratuit comprend **30 messages par mois** ; ensuite packs sans abonnement (5 $ pour 250 messages) ou offre Pro (9 $/mois pour 500 messages). Messages supprimés après 30 jours, serveurs en Pologne. Service indépendant : garder les e-mails Tally en secours.
-- Le message est limité à 1 000 caractères (limite pingwa : 1 024) ; les messages très longs sont coupés avec « … ».
+- La route `src/app/api/tally-webhook/route.ts` vérifie le jeton secret de l'URL (et la signature `Tally-Signature` si `TALLY_SIGNING_SECRET` est renseigné), met en forme toutes les réponses (`src/lib/tally-whatsapp.ts` pour WhatsApp, `src/lib/tally-email.ts` pour l'e-mail) puis prévient chaque canal configuré. Aucun visiteur ne reçoit de message.
+- Les deux canaux sont indépendants : si l'un échoue et que l'autre réussit, la route répond quand même `200` (Tally ne relance pas et le canal déjà servi ne reçoit pas de doublon). Elle ne répond `502 delivery_failed` que si tous les canaux configurés échouent. Le détail par canal est dans la réponse JSON (`channels.whatsapp`, `channels.email`) et dans les journaux Vercel.
+- **WhatsApp (pingwa)** : `POST https://pingwa.dev/v1/notify` avec `PINGWA_API_KEY`, clé d'idempotence `tally-<submissionId>`. API officielle WhatsApp (Meta) : aucun QR code, le numéro personnel n'est pas lié. Plan gratuit : **30 messages par mois** ; ensuite packs sans abonnement (5 $ pour 250 messages) ou offre Pro (9 $/mois pour 500 messages). Messages supprimés après 30 jours, serveurs en Pologne. Message limité à 1 000 caractères (limite pingwa : 1 024) ; les messages très longs sont coupés avec « … ».
+- **E-mail (Brevo)** : `POST https://api.brevo.com/v3/smtp/email` avec l'en-tête `api-key`. Plan gratuit : **300 e-mails/jour** (limite journalière qui se réinitialise chaque jour ; au-delà, jusqu'à 1 000 e-mails transactionnels sont mis en file d'attente de nouvelle tentative). L'e-mail n'est pas tronqué, contient toutes les réponses en texte et en HTML, et le champ **Répondre à** pointe vers l'adresse du demandeur (répondre à l'alerte écrit donc directement au prospect). Plusieurs destinataires possibles, séparés par des virgules dans `TALLY_EMAIL_RECIPIENTS` (chacun reçoit l'e-mail ; c'est le serveur du site qui les envoie, pas Tally, donc pas besoin de Tally Pro).
+- Garder les notifications e-mail natives de Tally activées en secours.
 
-**Mise en place (une seule fois) :**
+**Mise en place WhatsApp (déjà faite) :**
 
 1. Depuis le téléphone qui doit recevoir les alertes, envoyer `join forms` sur WhatsApp au **+48 697 317 731** (`https://wa.me/48697317731?text=join%20forms`). La réponse contient la clé `pw_…`.
-2. Renseigner dans Vercel (Settings → Environment Variables, Production) :
-   - `PINGWA_API_KEY` = la clé `pw_…` (secrète) ;
-   - `TALLY_WEBHOOK_SECRET` = une chaîne aléatoire longue (ex. `openssl rand -hex 32` ou 32 caractères aléatoires) ;
-   - `TALLY_SIGNING_SECRET` = facultatif, même valeur que le « signing secret » ajouté dans Tally.
+2. Dans Vercel (Settings → Environment Variables, Production) : `PINGWA_API_KEY` = la clé `pw_…` (secrète) ; `TALLY_WEBHOOK_SECRET` = jeton de l'URL ; `TALLY_SIGNING_SECRET` = facultatif, même valeur que le « signing secret » ajouté dans Tally.
 3. Dans Tally : formulaire → **Integrations → Webhooks → Endpoint URL** :
    `https://infomedia-site.vercel.app/api/tally-webhook?token=<TALLY_WEBHOOK_SECRET>`
-   Si un signing secret est configuré dans Tally, ajouter la même valeur dans `TALLY_SIGNING_SECRET`, puis redéployer.
-4. Envoyer une vraie demande depuis `/contact` et vérifier la réception WhatsApp (et l'onglet Tally → Webhooks pour le journal des livraisons).
 
-**Test local de la route** (sans pingwa) : lancer un faux serveur sur `http://127.0.0.1:4010`, puis `PINGWA_API_BASE=http://127.0.0.1:4010` avec `PINGWA_API_KEY=test` et `TALLY_WEBHOOK_SECRET=test` ; envoyer un POST JSON de webhook Tally sur `/api/tally-webhook?token=test`. Sans variables configurées, la route répond `503 not_configured`.
+**Mise en place de l'e-mail Brevo :**
+
+1. Créer un compte gratuit sur `https://www.brevo.com` (choisir l'offre **Free**). Une validation du compte par Brevo peut être demandée avant l'envoi.
+2. Vérifier l'adresse expéditrice : **Settings → Senders & domains → Add a sender** (nom + adresse e-mail), puis cliquer sur le lien de confirmation reçu sur cette adresse. Pour un usage durable et une meilleure délivrabilité, authentifier aussi le domaine (DKIM/SPF) dans **Senders & domains → Domains** si l'adresse utilise un domaine dont vous avez la main. La réponse de Brevo (code `400` avec `code: "invalid_parameter"` et un message sur l'expéditeur) est visible dans les journaux Vercel si l'expéditeur n'est pas vérifié.
+3. Créer une clé API : **Settings → SMTP & API → API Keys → Generate API key**, nom par ex. `infomedia-site`, permission **Transactional email = All** (niveau requis pour envoyer), copier la clé `xkeysib-…` (affichée une seule fois).
+4. Renseigner dans Vercel (Production) :
+   - `BREVO_API_KEY` = la clé `xkeysib-…` (secrète) ;
+   - `BREVO_SENDER_EMAIL` = l'adresse expéditrice vérifiée à l'étape 2 ;
+   - `BREVO_SENDER_NAME` = facultatif (défaut `INFO-MEDIA`) ;
+   - `TALLY_EMAIL_RECIPIENTS` = les adresses qui reçoivent les alertes, séparées par des virgules.
+5. Redéployer (`vercel --prod --yes`) : un changement de variable n'est actif qu'après nouveau déploiement. Rien à changer dans Tally.
+6. Envoyer une vraie demande depuis `/contact` et vérifier la réception WhatsApp **et** e-mail.
+
+**Test local de la route** (sans pingwa ni Brevo) : lancer un faux serveur sur `http://127.0.0.1:4010`, puis `PINGWA_API_BASE=http://127.0.0.1:4010`, `BREVO_API_BASE=http://127.0.0.1:4010`, `PINGWA_API_KEY=test`, `BREVO_API_KEY=test`, `BREVO_SENDER_EMAIL=alertes@example.com`, `TALLY_EMAIL_RECIPIENTS=dest@example.com`, `TALLY_WEBHOOK_SECRET=test` ; envoyer un POST JSON de webhook Tally sur `/api/tally-webhook?token=test`. Sans variables configurées (ou sans destinataire e-mail valide et sans pingwa), la route répond `503 not_configured`.
 
 ### Pré-remplissage depuis le diagnostic
 
@@ -77,7 +88,7 @@ En cas de déploiement manuel : `npx vercel` puis `npx vercel --prod`. Domaine p
 - `src/app/page.tsx` : accueil (hero + carte de suivi illustrative, problème, avant/après, offres, périmètre, méthode, diagnostic, zone, services complémentaires, FAQ).
 - `src/app/*/page.tsx` : services, maintenance, à propos, contact, mentions légales ; `not-found.tsx` pour les 404.
 - `src/app/contact/page.tsx` : page contact (coordonnées, formulaire Tally intégré, « Ce qui se passe ensuite »).
-- `src/app/api/tally-webhook/route.ts` + `src/lib/tally-whatsapp.ts` : relais webhook Tally → alerte WhatsApp pingwa (désactivé tant que les variables ne sont pas renseignées).
+- `src/app/api/tally-webhook/route.ts` + `src/lib/tally-whatsapp.ts` + `src/lib/tally-email.ts` : relais webhook Tally → alertes WhatsApp pingwa et e-mail Brevo (chaque canal est désactivé tant que ses variables ne sont pas renseignées).
 - `src/app/layout.tsx` : métadonnées, Open Graph, JSON-LD (LocalBusiness, WebSite, FAQPage), en-tête, pied de page, barre mobile.
 - `src/components/` : `Header`, `Footer`, `StickyBar`, `TallyEmbed`, `Diagnostic`, `CopyButton`, `Reveal`, `Icon`, `Button`, `ui.tsx` (sections partagées).
 - `src/app/globals.css` + `tailwind.config.js` : polices locales (Fraunces, Lexend Deca), palette navy/teal/paper/sand, animations, impression.
