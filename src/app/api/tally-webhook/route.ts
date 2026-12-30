@@ -1,6 +1,7 @@
 import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 import { NextResponse } from "next/server";
 import { buildTallyEmail } from "@/lib/tally-email";
+import { formatTallyNtfyMessage, NTFY_PRIORITY } from "@/lib/tally-ntfy";
 import {
   formatTallyWhatsAppMessage,
   type TallyWebhookPayload,
@@ -17,10 +18,11 @@ export const runtime = "nodejs";
  * défini), puis prévient les canaux configurés :
  * - WhatsApp via pingwa : PINGWA_API_KEY (obligatoire pour WhatsApp)
  * - e-mail via Brevo : BREVO_API_KEY + BREVO_SENDER_EMAIL + TALLY_EMAIL_RECIPIENTS
+ * - notification push ntfy.sh : NTFY_TOPIC (le nom du topic fait office de secret)
  *
- * Si un canal échoue mais que l'autre réussit, la route répond quand même 200
- * (Tally ne réessaie pas et l'autre canal n'envoie pas de doublon) ; elle ne
- * répond 502 que si tous les canaux configurés échouent.
+ * Si un canal échoue mais qu'un autre réussit, la route répond quand même 200
+ * (Tally ne réessaie pas et les canaux déjà servis n'envoient pas de doublon) ;
+ * elle ne répond 502 que si tous les canaux configurés échouent.
  *
  * Variables d'environnement :
  * - TALLY_WEBHOOK_SECRET    (obligatoire) jeton aléatoire présent dans l'URL Tally
@@ -29,15 +31,23 @@ export const runtime = "nodejs";
  * - BREVO_API_KEY           (optionnel)   clé API Brevo (Transactional email = All)
  * - BREVO_SENDER_EMAIL      (optionnel)   expéditeur vérifié dans Brevo
  * - BREVO_SENDER_NAME       (optionnel ; défaut « INFO-MEDIA »)
+ * - NTFY_TOPIC              (optionnel)   topic ntfy (a-z, A-Z, 0-9, _ et -, 64 max)
+ * - NTFY_SERVER             (optionnel ; défaut https://ntfy.sh)
  * - TALLY_SIGNING_SECRET    (optionnel)   secret de signature Tally
  * - PINGWA_API_BASE / BREVO_API_BASE : tests locaux uniquement
  */
 
 const PINGWA_DEFAULT_BASE = "https://pingwa.dev";
 const BREVO_DEFAULT_BASE = "https://api.brevo.com";
+const NTFY_DEFAULT_SERVER = "https://ntfy.sh";
 const MAX_BODY_BYTES = 64 * 1024;
 const UPSTREAM_TIMEOUT_MS = 8000;
 const EMAIL_RE = /^[^\s@,;]+@[^\s@,;]+\.[^\s@,;]+$/;
+// Un topic ntfy ne contient que ces caractères ; on refuse le reste (pas
+// d'URL ou de chemin détourné via la variable d'environnement).
+const NTFY_TOPIC_RE = /^[A-Za-z0-9_-]{1,64}$/;
+
+type ChannelName = "whatsapp" | "email" | "ntfy";
 
 type ChannelResult = { ok: boolean; status?: number };
 
@@ -174,6 +184,47 @@ async function sendEmail(
   return { ok: true, status: upstream.status };
 }
 
+async function sendNtfy(
+  payload: TallyWebhookPayload,
+  topic: string,
+  server: string,
+): Promise<ChannelResult> {
+  const base = (server || NTFY_DEFAULT_SERVER).trim().replace(/\/+$/, "");
+  const { title, message } = formatTallyNtfyMessage(payload);
+
+  let upstream: Response;
+  try {
+    // Publication JSON : l'en-tête HTTP `Title` ne transporte pas fiablement
+    // les accents, le corps JSON est en UTF-8.
+    upstream = await fetch(`${base}/`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json; charset=utf-8",
+        Accept: "application/json",
+      },
+      body: JSON.stringify({ topic, title, message, priority: NTFY_PRIORITY }),
+      signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS),
+      cache: "no-store",
+    });
+  } catch (error) {
+    console.error("[tally-webhook] ntfy unreachable", error);
+    return { ok: false };
+  }
+
+  let upstreamBody: unknown = null;
+  try {
+    upstreamBody = await upstream.json();
+  } catch {
+    // Réponse non JSON : on se fie au code HTTP.
+  }
+
+  if (!upstream.ok) {
+    console.error("[tally-webhook] ntfy refused", upstream.status, upstreamBody);
+    return { ok: false, status: upstream.status };
+  }
+  return { ok: true, status: upstream.status };
+}
+
 export async function POST(request: Request) {
   const webhookSecret = process.env.TALLY_WEBHOOK_SECRET?.trim();
   const pingwaApiKey = process.env.PINGWA_API_KEY?.trim();
@@ -181,13 +232,17 @@ export async function POST(request: Request) {
   const senderEmail = process.env.BREVO_SENDER_EMAIL?.trim();
   const senderName = process.env.BREVO_SENDER_NAME?.trim() || "INFO-MEDIA";
   const recipients = parseRecipients(process.env.TALLY_EMAIL_RECIPIENTS);
+  const ntfyTopicRaw = process.env.NTFY_TOPIC?.trim();
+  const ntfyTopic = ntfyTopicRaw && NTFY_TOPIC_RE.test(ntfyTopicRaw) ? ntfyTopicRaw : undefined;
+  const ntfyServer = process.env.NTFY_SERVER?.trim() || NTFY_DEFAULT_SERVER;
 
   const whatsappEnabled = Boolean(pingwaApiKey);
   const emailEnabled = Boolean(
     brevoApiKey && senderEmail && EMAIL_RE.test(senderEmail) && recipients.length > 0,
   );
+  const ntfyEnabled = Boolean(ntfyTopic);
 
-  if (!webhookSecret || (!whatsappEnabled && !emailEnabled)) {
+  if (!webhookSecret || (!whatsappEnabled && !emailEnabled && !ntfyEnabled)) {
     return json({ ok: false, error: "not_configured" }, 503);
   }
 
@@ -224,7 +279,7 @@ export async function POST(request: Request) {
   }
 
   const submissionId = payload.data?.submissionId ?? payload.data?.responseId;
-  const deliveries: Array<Promise<ChannelResult & { channel: "whatsapp" | "email" }>> = [];
+  const deliveries: Array<Promise<ChannelResult & { channel: ChannelName }>> = [];
 
   if (whatsappEnabled && pingwaApiKey) {
     deliveries.push(
@@ -239,6 +294,14 @@ export async function POST(request: Request) {
       sendEmail(payload, brevoApiKey, senderEmail, senderName, recipients).then((result) => ({
         ...result,
         channel: "email" as const,
+      })),
+    );
+  }
+  if (ntfyEnabled && ntfyTopic) {
+    deliveries.push(
+      sendNtfy(payload, ntfyTopic, ntfyServer).then((result) => ({
+        ...result,
+        channel: "ntfy" as const,
       })),
     );
   }
